@@ -159,11 +159,11 @@ private:
     QRect getDisplayScreen();
     /*!
      * \~chinese \name screenForDockCenter
-     * \~chinese \brief 根据 dock 中心点所在的屏幕，如果找不到则回退到主屏幕
+     * \~chinese \brief 根据 dock 中心点和方向选择屏幕，隐藏时保留当前屏幕
      * \~chinese \param dockRectInDevicePixels Dock 的设备像素矩形
-     * \~chinese \return 包含 dock 的屏幕，如果找不到则返回主屏幕
+     * \~chinese \param position Dock 的停靠方向
      */
-    QScreen *screenForDockCenter(const QRect &dockRectInDevicePixels) const;
+    QScreen *screenForDockCenter(const QRect &dockRectInDevicePixels, int position) const;
 
     int getWidth() const { return this->width(); }
     int getX() const { return this->pos().x(); }

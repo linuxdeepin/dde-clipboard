@@ -62,7 +62,6 @@ MainWindow::MainWindow(QWidget *parent)
     , m_trickTimer(new QTimer)
     , m_windowHandle(new DPlatformWindowHandle(this, this))
     , m_isWayland(qGuiApp->platformName() == QStringLiteral("wayland"))
-    , m_currentMargins(WindowMargin, WindowMargin, WindowMargin, WindowMargin)
 {
     initConfig();
     initUI();
@@ -98,114 +97,64 @@ void MainWindow::Toggle()
     }
 }
 
+static bool matchesDockEdge(const QRect &bounds, const QRect &dock, int position)
+{
+    // PositionChanged can arrive before the rectangle for the new edge.
+    const bool horizontal = dock.width() > dock.height();
+    switch (position) {
+    case DOCK_TOP:
+        return horizontal && dock.center().y() < bounds.center().y();
+    case DOCK_BOTTOM:
+        return horizontal && dock.center().y() > bounds.center().y();
+    case DOCK_LEFT:
+        return !horizontal && dock.center().x() < bounds.center().x();
+    case DOCK_RIGHT:
+        return !horizontal && dock.center().x() > bounds.center().x();
+    }
+    return false;
+}
+
 void MainWindow::geometryChanged()
 {
-    // Wayland layer-shell implementation
-    auto layerShellWnd = ds::DLayerShellWindow::get(windowHandle());
-    QMargins margins(WindowMargin, WindowMargin, WindowMargin, WindowMargin);
-    auto dockGeometry = m_daemonDockInter->frontendWindowRect();
-    // frontendWindowRect is physical screen rect, we need to convert it to logical screen rect.
-    dockGeometry = QRect(
-        dockGeometry.x() / qApp->devicePixelRatio(),
-        dockGeometry.y() / qApp->devicePixelRatio(),
-        dockGeometry.width() / qApp->devicePixelRatio(),
-        dockGeometry.height() / qApp->devicePixelRatio()
-    );
-
-    // dock not hide and in current screen
-    if (!m_isWayland && m_daemonDockInter->hideState() != 2 && (window() && window()->screen()->geometry().contains(dockGeometry))) {
-        switch (m_daemonDockInter->position()) {
-            case DOCK_TOP: margins.setTop(dockGeometry.height() + WindowMargin); break;
-            case DOCK_BOTTOM: margins.setBottom(dockGeometry.height() + WindowMargin); break;
-            case DOCK_LEFT: break;
-            case DOCK_RIGHT: margins.setRight(dockGeometry.width() + WindowMargin); break;
-        }
-    }
-
-    layerShellWnd->setRightMargin(margins.right());
-    layerShellWnd->setBottomMargin(margins.bottom());
-    layerShellWnd->setTopMargin(margins.top());
-
-    // FIXME: Legacy animation?
-    //init animation by 'm_rect'
-    m_xAni->setStartValue(WindowMargin);
-    m_xAni->setEndValue(0);
-
-    m_widthAni->setStartValue(m_rect.width());
-    m_widthAni->setEndValue(0);
+    onFrontendWindowRectChanged(m_daemonDockInter->frontendWindowRect());
 }
 
 void MainWindow::onFrontendWindowRectChanged(const QRect &rect)
 {
-    if (!window() || !window()->screen()) {
+    const int position = m_daemonDockInter->position();
+    QScreen *targetScreen = screenForDockCenter(rect, position);
+    if (!targetScreen)
         return;
-    }
 
-    // Check if dock has moved to a different screen
-    QScreen *currentScreen = window()->screen();
-    QScreen *targetScreen = screenForDockCenter(rect);
+    if (targetScreen != screen())
+        setScreen(targetScreen);
 
-    int dockFullSize = m_daemonDockInter->displayMode() == 0
-        ? m_daemonDockInter->windowSizeFashion()
-        : m_daemonDockInter->windowSizeEfficient();
-    
-    // If dock has moved to a different screen, update the window screen
-    if (targetScreen != currentScreen) {
-        // Determine whether the dock has moved to another screen. 
-        // Only when the dock has moved to another screen, should 
-        // the clipboard window be set to the other screen.
-        QPoint dockCenter = rect.center() / qApp->devicePixelRatio();
-        QRect currentGeo = currentScreen->geometry();
-        int dist = 0;
-        switch (m_daemonDockInter->position()) {
-            case DOCK_TOP:    dist = currentGeo.top() - dockCenter.y(); break;
-            case DOCK_BOTTOM: dist = dockCenter.y() - currentGeo.bottom(); break;
-            case DOCK_LEFT:   dist = currentGeo.left() - dockCenter.x(); break;
-            case DOCK_RIGHT:  dist = dockCenter.x() - currentGeo.right(); break;
-        }
-        if (dist >= dockFullSize)
-            window()->setScreen(targetScreen);
-    }
-
-    QRect dockGeometry = QRect(
-        rect.x() / qApp->devicePixelRatio(),
-        rect.y() / qApp->devicePixelRatio(),
-        rect.width() / qApp->devicePixelRatio(),
-        rect.height() / qApp->devicePixelRatio()
-    );
-
-    QRect screenGeometry = window()->screen()->geometry();
     QMargins newMargins(WindowMargin, WindowMargin, WindowMargin, WindowMargin);
-    
-    if (!m_isWayland && dockGeometry.width() > 0 && dockGeometry.height() > 0) {
-        switch (m_daemonDockInter->position()) {
-            case DOCK_TOP: {
-                int visibleHeight = qMax(0, dockGeometry.y() + dockGeometry.height() - screenGeometry.top());
-                newMargins.setTop(visibleHeight + WindowMargin);
+    if (!m_isWayland && !rect.isEmpty()) {
+        const auto geometry = targetScreen->geometry();
+        const auto dpr = targetScreen->devicePixelRatio();
+        const QRect dock((rect.topLeft() - geometry.topLeft()) / dpr, rect.size() / dpr);
+        const QRect bounds(QPoint(), geometry.size());
+        const QRect visible = dock.intersected(bounds);
+        if (!visible.isEmpty() && matchesDockEdge(bounds, dock, position)) {
+            switch (position) {
+            case DOCK_TOP:
+                newMargins.setTop(visible.bottom() + 1 + WindowMargin);
                 break;
-            }
-            case DOCK_BOTTOM: {
-                int visibleHeight = qMax(0, screenGeometry.bottom() + 1 - dockGeometry.y());
-                newMargins.setBottom(visibleHeight + WindowMargin);
+            case DOCK_BOTTOM:
+                newMargins.setBottom(bounds.height() - visible.top() + WindowMargin);
                 break;
-            }
-            case DOCK_LEFT: {
-                break;
-            }
-            case DOCK_RIGHT: {
-                int visibleWidth = qMax(0, screenGeometry.right() + 1 - dockGeometry.x());
-                newMargins.setRight(visibleWidth + WindowMargin);
+            case DOCK_RIGHT:
+                newMargins.setRight(bounds.width() - visible.left() + WindowMargin);
                 break;
             }
         }
     }
-
 
     if (newMargins != m_currentMargins) {
         m_currentMargins = newMargins;
-        
+
         auto layerShellWnd = ds::DLayerShellWindow::get(windowHandle());
-        layerShellWnd->setLeftMargin(newMargins.left());
         layerShellWnd->setRightMargin(newMargins.right());
         layerShellWnd->setBottomMargin(newMargins.bottom());
         layerShellWnd->setTopMargin(newMargins.top());
@@ -316,7 +265,7 @@ void MainWindow::updatePrimaryScreen()
 
     // Get the screen where dock is located instead of always using primary screen
     QRect dockRect = m_daemonDockInter->frontendWindowRect();
-    QScreen *targetScreen = screenForDockCenter(dockRect);
+    QScreen *targetScreen = screenForDockCenter(dockRect, m_daemonDockInter->position());
 
     window()->setScreen(targetScreen);
     updateGeometry();
@@ -663,7 +612,7 @@ void MainWindow::adjustPosition()
 QRect MainWindow::getDisplayScreen()
 {
     QRect dockRect = m_daemonDockInter->frontendWindowRect();
-    QScreen *targetScreen = screenForDockCenter(dockRect);
+    QScreen *targetScreen = screenForDockCenter(dockRect, m_daemonDockInter->position());
     
     return targetScreen->geometry();
 }
@@ -714,27 +663,22 @@ void MainWindow::hideEvent(QHideEvent *event)
     DBlurEffectWidget::hideEvent(event);
 }
 
-QScreen *MainWindow::screenForDockCenter(const QRect &dockRectInDevicePixels) const
+QScreen *MainWindow::screenForDockCenter(const QRect &dockRectInDevicePixels, int position) const
 {
-    if (dockRectInDevicePixels.isEmpty()) {
-        return qApp->primaryScreen();
-    }
-
-    const qreal dpr = qApp->devicePixelRatio();
-    
-    // Convert dock center to logical coordinates
-    QPoint dockCenterPoint = dockRectInDevicePixels.center() / dpr;
-    
-    // Find the screen containing the dock center point
-    // Screen geometry is already in logical coordinates, no conversion needed
-    for (auto s : qApp->screens()) {
-        if (s->geometry().contains(dockCenterPoint)) {
-            return s;
+    if (!dockRectInDevicePixels.isEmpty()) {
+        const auto center = dockRectInDevicePixels.center();
+        for (auto candidate : qApp->screens()) {
+            const auto geometry = candidate->geometry();
+            const QRect deviceBounds(geometry.topLeft(), geometry.size() * candidate->devicePixelRatio());
+            if (deviceBounds.contains(center)
+                && matchesDockEdge(deviceBounds, dockRectInDevicePixels, position)
+                && (candidate == screen() || deviceBounds.contains(dockRectInDevicePixels)))
+                return candidate;
         }
     }
-    
-    // Fall back to primary screen if dock screen not found
-    return qApp->primaryScreen();
+
+    // A sliding dock can move completely outside the screen.
+    return screen() ? screen() : qApp->primaryScreen();
 }
 
 bool MainWindow::event(QEvent *event)
