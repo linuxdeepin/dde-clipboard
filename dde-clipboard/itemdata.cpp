@@ -147,7 +147,7 @@ QString ItemData::subTitle()
     case Image:
         return "";
     case Text:
-        return QString(tr("%1 characters")).arg(m_textSize > 0 ? m_textSize : m_text.length());
+        return tr("%n characters", nullptr, m_textSize > 0 ? m_textSize : m_text.length());
     case File:
         return "";
     default:

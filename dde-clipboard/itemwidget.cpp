@@ -373,7 +373,7 @@ void ItemWidget::initData(QPointer<ItemData> data)
             m_statusLabel->setText(text);
 
         } else if (data->urls().size() > 1) {
-            m_originalStatusText = tr("%1 files (%2...)").arg(data->urls().size()).arg(url.fileName());
+            m_originalStatusText = tr("%n files (%2...)", nullptr, int(data->urls().size())).arg(url.fileName());
             QFontMetrics metrix = m_statusLabel->fontMetrics();
             QString text = metrix.elidedText(m_originalStatusText, Qt::ElideMiddle, WindowWidth - 2 * ItemMargin - 10, 0);
             m_statusLabel->setText(text);
@@ -454,11 +454,11 @@ QString ItemWidget::CreateTimeString(const QDateTime &time)
     } else if (time.secsTo(t) >= 60 && time.secsTo(t) < 2 * 60) { //一分钟
         text = tr("1 minute ago");
     } else if (time.secsTo(t) >= 2 * 60 && time.secsTo(t) < 60 * 60) { //多少分钟前
-        text = tr("%1 minutes ago").arg(time.secsTo(t) / 60);
+        text = tr("%n minutes ago", nullptr, int(time.secsTo(t) / 60));
     } else if (time.secsTo(t) >= 60 * 60 && time.secsTo(t) < 2 * 60 * 60) {//一小时前
         text = tr("1 hour ago");
     } else if (time.secsTo(t) >= 2 * 60 * 60 && time.daysTo(t) < 1) { //多少小时前(0点以后)
-        text = tr("%1 hours ago").arg(time.secsTo(t) / 60 / 60);
+        text = tr("%n hours ago", nullptr, int(time.secsTo(t) / 60 / 60));
     }
 
     return text;
